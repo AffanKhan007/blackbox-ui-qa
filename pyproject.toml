@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blackbox-ui-qa"
+version = "3.0.0"
+description = "UI-only black-box QA Agent Skill with semantic Playwright probes, external math oracles, runnable regression export, and validated reports."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = ["openpyxl>=3.1"]
+keywords = ["qa", "testing", "playwright", "agent-skills", "black-box-testing", "accessibility"]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.40"]
+
+[project.urls]
+Homepage = "https://github.com/AffanKhan007/blackbox-ui-qa"
+LiveDemo = "https://affankhan007.github.io/blackbox-ui-qa/"
+
+[project.scripts]
+blackbox-qa = "qa_cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "scripts"}
+py-modules = [
+  "qa_cli",
+  "qa_common",
+  "qa_record",
+  "qa_export",
+  "init_workspace",
+  "validate_workspace",
+  "build_report",
+  "qa_diff",
+  "pw_probe",
+]

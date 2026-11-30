@@ -154,9 +154,11 @@ Required: `id`, `type`, `description`. Optional: `impact`, `owner`, `status` (`O
 
 **Building deliverables:**
 - Standard report (8 sheets: `Summary`, `Test Cases`, `Defects`, `Coverage` [7 tables: By module, Module traceability, Journey/multi-surface persistence, By test category, By technique/risk strategy, Relationships, Role coverage], `Field Atlas`, `Relationships`, `Test Data & Config`, `Open Questions`), developer-ready `DEFECTS.md` (`--no-defects-md` to skip), and self-contained interactive `REPORT.html` with base64-inlined screenshots `<= 1 MB` (`--no-html-report` to skip):
-  `python "<skill-dir>/scripts/build_report.py" <workspace>`
+  `python "<skill-dir>/scripts/build_report.py" <workspace>` (or `blackbox-qa report <workspace>`)
+- **CI Test & SARIF Export:** Add `--playwright-tests ts|py|both` to compile reproduced defects and `pw_probe exec` traces into runnable regression specs (`exported-tests/`), and `--sarif <path>` to emit a standard SARIF 2.1.0 diagnostic file for GitHub Code Scanning / VS Code (or call [`scripts/qa_export.py`](../scripts/qa_export.py) / `blackbox-qa export` standalone without `openpyxl`).
 - Draft with errors marked: pass `--allow-incomplete`. Strict CI check: `--strict`.
 - Guided execution workbook (human tester runbook): pass `--guided-sheet`, and ingest completed runs via `qa_record.py import-guided --file <xlsx>`.
+- Unified CLI (`pip install -e .` or direct script): `blackbox-qa <init|record|probe|validate|report|export|diff>` ([`scripts/qa_cli.py`](../scripts/qa_cli.py)).
 - Release-over-release regression diff: `python "<skill-dir>/scripts/qa_diff.py" <baseline_ws> <current_ws>`.
 
 ## 6. Chat Handoff Format

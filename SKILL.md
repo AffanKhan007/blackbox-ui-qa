@@ -4,7 +4,7 @@ description: Deep black-box QA for web apps, SaaS, ERPs, SPAs, transactional flo
 license: MIT
 compatibility: Best with a browser tool (host browser, Playwright MCP/CLI, Chrome DevTools MCP, or computer-use) and Python 3.10+ with openpyxl. Without a browser, runs in guided mode and produces an execution sheet without fabricating results.
 metadata:
-  version: "2.3.0"
+  version: "3.0.0"
   author: Affan Khan
   category: qa-automation
 ---
@@ -49,7 +49,7 @@ Populate `meta.json` (`staging_confirmed`, `roles`, `capabilities`, `run_contrac
 
 | Depth | Scope & What Must Happen |
 |---|---|
-| **Quick** | Fast nav map + passive surface sweep (console/network/layout errors) + smoke & top P0 risk paths. Sampled atlas (`sampled`). Explicitly state partial coverage. |
+| **Quick** | Fast nav map + passive surface sweep (console/network/layout errors) + smoke & top P0 risk paths (fast-lane: `pw_probe discover` + `sweep` + critical flow). Sampled atlas (`sampled`). Explicitly state partial coverage. |
 | **Standard** | Full nav map + risk-targeted atlas of key forms/settings/outputs + interleaved module P0/P1 testing + multi-role checks. |
 | **Deep (default)** | Standard **plus** explicit **cross-module modeling** (`03-relationships.json`), **single-factor setting perturbation experiments** with restore evidence, **independent `calc/` verification** for math/totals, **7-surface persistence checks**, `configuration_matrix`, and 1 chartered gap-hunt loop. |
 | **Exhaustive** | Deep **plus** full atlas accounting (`atlas_coverage_mode: "full"`), pairwise config interactions, all behavior-changing dropdown branches, and repeated gap-hunt loops until dry. |
@@ -63,7 +63,7 @@ Read the named reference when entering each stage—not all up front.
 ### Stage 1 — Rapid Map & Surface Health Sweep
 Read [`references/01-discovery-and-modeling.md`](references/01-discovery-and-modeling.md) (and matching domain pack in [`references/06-domain-packs.md`](references/06-domain-packs.md)).
 - Map routes, nested tabs, pills, wizards, portals/modals, drawers, row menus, and canvas/AI modes in `01-app-map.md`. Run safe read-only first; for gated flows (checkouts, onboarding, AI sessions), step through safely with `QA_` data **only after `staging_confirmed` is `true` in `meta.json`**.
-- Inject [`scripts/browser_probes.js`](scripts/browser_probes.js) (`addInitScript` or `evaluate`) when `js_eval` is available; on every state visited, drain `window.__QA_DRAIN__()` and run `window.__QA_AUDIT__()` (console/page errors, HTTP ≥400, GraphQL errors, vanishing toasts, broken images, overflow, clipped/unlabeled controls) plus check menu/role diffs.
+- Inject [`scripts/browser_probes.js`](scripts/browser_probes.js) (`addInitScript` or `evaluate`) when `js_eval` is available; on every state visited, drain `window.__QA_DRAIN__()` and run `window.__QA_AUDIT__()` (console/page errors, HTTP ≥400, GraphQL errors, vanishing toasts, Shadow DOM piercing, broken images, page/container overflow, WCAG 2.2 contrast & focus checks, unassociated `aria-invalid` fields, client-storage token exposure) plus check menu/role diffs. Use `pw_probe.py discover --emit-atlas` for read-only route & semantic-control bootstrapping (`role=`, `label=`, `placeholder=`, `text=`, `testid=`, CSS).
 - Record **risk-bearing controls & user journeys** (inputs, settings, state buttons, filters, computed outputs, and key interactive flows—never decorative chrome unless `Exhaustive`) via `qa_record.py add-control` or `ingest`. Prioritize journey, invariant, relationship, and multi-surface persistence coverage over raw form-chrome counts.
 - Update `00-progress.md` checkpoint after each module.
 
@@ -78,17 +78,19 @@ Read [`references/02-test-design-and-lenses.md`](references/02-test-design-and-l
 Read [`references/04-report-and-schemas.md`](references/04-report-and-schemas.md).
 - **Chartered gap hunts:** Probe neighbours around defect clusters, untested roles/transitions/dates, async races, and uncovered relationship edges (`Explore <area> using <lens> to discover <risk>`).
 - **Cleanup:** Restore all `config_changes` (`restore-config`), delete/archive `QA_` fixtures in reverse dependency order (`update-fixture`), remove browser auth state from OS temp, re-verify baseline and `run_contract.end_state`, and stamp `finished_at` via `qa_record.py set-meta`.
-- **Validate & Build:** Fix every validator error (`validate_workspace.py`)—including secret scans and non-empty evidence checks—then build the Excel report, `DEFECTS.md`, and `REPORT.html` (or `--guided-sheet` in guided mode, importing completed sheets with `qa_record.py import-guided`). Optionally compare against a prior run with [`scripts/qa_diff.py`](scripts/qa_diff.py):
+- **Validate & Build:** Fix every validator error (`validate_workspace.py`)—including secret scans and non-empty evidence checks—then build the Excel report, `DEFECTS.md`, and `REPORT.html` (or `--guided-sheet` in guided mode, importing completed sheets with `qa_record.py import-guided`). Optionally export runnable CI regression tests (`--playwright-tests ts|py|both`) and SARIF 2.1.0 diagnostics (`--sarif`, or standalone via [`scripts/qa_export.py`](scripts/qa_export.py)), or compare against a prior run with [`scripts/qa_diff.py`](scripts/qa_diff.py):
 
 ```bash
-python "<skill-dir>/scripts/validate_workspace.py" <workspace>
-python "<skill-dir>/scripts/build_report.py" <workspace>
+python "<skill-dir>/scripts/validate_workspace.py" <workspace> --strict
+python "<skill-dir>/scripts/build_report.py" <workspace> --playwright-tests ts --sarif results.sarif
 ```
 
 ## Tool Ladder
 
 Use the strongest available option (`references/05-tool-compat.md`):
-1. Host-native browser tool -> 2. Playwright / Chrome DevTools MCP -> 3. Playwright Python/CLI ([`scripts/pw_probe.py`](scripts/pw_probe.py): `save-auth`, `exec`, `sweep`, `deeplink-check`, `a11y-keyboard`, `race-search`, `double-submit`, `reload-check`, `authz-url`) -> 4. Computer-use -> 5. **Guided mode** (`--mode guided` + `build_report.py --guided-sheet` + `qa_record.py import-guided`; never claim live execution).
+1. Host-native browser tool -> 2. Playwright / Chrome DevTools MCP -> 3. Playwright Python/CLI ([`scripts/pw_probe.py`](scripts/pw_probe.py) or `blackbox-qa probe`: `save-auth`, `discover`, `exec` [with `route_mock`/`clear_routes`/`offline`], `sweep`, `deeplink-check`, `conflict-check`, `link-audit`, `ci-audit`, `a11y-keyboard`, `race-search`, `double-submit`, `reload-check`, `authz-url`) -> 4. Computer-use -> 5. **Guided mode** (`--mode guided` + `build_report.py --guided-sheet` + `qa_record.py import-guided`; never claim live execution).
+
+Unified CLI wrapper [`scripts/qa_cli.py`](scripts/qa_cli.py) (`blackbox-qa <init|record|probe|validate|report|export|diff>`) dispatches all workspace tools cleanly.
 
 If subagents are available, shard by module + distinct `QA_<agent>_` prefixes; **one orchestrator owns shared JSON writes** via `qa_record.py`.
 

@@ -998,6 +998,110 @@ def main() -> int:
                 az_json = json.loads(az_res.stdout)
                 assert az_json["status"] == 200 and "Edit Order #1" in az_json["body_excerpt"], az_json
 
+                # v3.0.0 probes: discover --emit-atlas, semantic locators + route_mock + offline, link-audit, conflict-check, ci-audit
+                atlas_seed = Path(temp) / "discovered_atlas.json"
+                disc_res = run(
+                    str(SCRIPTS / "pw_probe.py"),
+                    str(pw_ws),
+                    "discover",
+                    "--storage-state",
+                    str(admin_state),
+                    "--url",
+                    f"{base_url}/orders",
+                    "--max-pages",
+                    "8",
+                    "--emit-atlas",
+                    str(atlas_seed),
+                )
+                assert disc_res.returncode == 0, disc_res.stderr
+                disc_json = json.loads(disc_res.stdout)
+                assert disc_json["controls_discovered"] >= 5 and atlas_seed.is_file(), disc_json
+                assert any("/settings" in u for u in disc_json["routes_visited"]), disc_json
+
+                link_res = run(
+                    str(SCRIPTS / "pw_probe.py"),
+                    str(pw_ws),
+                    "link-audit",
+                    "--storage-state",
+                    str(admin_state),
+                    "--url",
+                    f"{base_url}/orders",
+                )
+                assert link_res.returncode == 0, link_res.stderr
+                link_json = json.loads(link_res.stdout)
+                assert link_json["checked_count"] >= 3 and link_json["broken_count"] == 0, link_json
+
+                fault_exec = {
+                    "storage_state": str(admin_state),
+                    "steps": [
+                        {"action": "goto", "url": f"{base_url}/orders"},
+                        {"action": "click", "selector": 'role=button[name="Confirmed"]'},
+                        {"action": "assert_url", "contains": "tab=confirmed"},
+                        {"action": "fill", "selector": "placeholder=Type query...", "value": "alpha"},
+                        {"action": "goto", "url": f"{base_url}/orders/detail?id=1"},
+                        {"action": "route_mock", "url": "**/api/orders/priority", "status": 412, "body": {"error": "Mocked precondition failed"}},
+                        {"action": "click", "selector": "#priority-toggle"},
+                        {"action": "wait", "ms": 200},
+                        {"action": "clear_routes"},
+                        {"action": "offline", "enabled": True},
+                        {"action": "offline", "enabled": False},
+                        {"action": "audit"},
+                    ],
+                }
+                fx_proc = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "pw_probe.py"), str(pw_ws), "exec", "--stdin"],
+                    input=json.dumps(fault_exec),
+                    text=True,
+                    capture_output=True,
+                )
+                assert fx_proc.returncode == 0, fx_proc.stdout + fx_proc.stderr
+                fx_json = json.loads(fx_proc.stdout)
+                audit_tel = fx_json["steps"][-1]["audit"]["telemetry"]
+                assert any(n.get("status") == 412 for n in audit_tel.get("networkFailures", [])), fx_json
+
+                cc_res = run(
+                    str(SCRIPTS / "pw_probe.py"),
+                    str(pw_ws),
+                    "conflict-check",
+                    "--storage-state",
+                    str(admin_state),
+                    "--url",
+                    f"{base_url}/orders/edit?id=1",
+                    "--fill-a",
+                    'input[name="customer"]=QA_ConfA',
+                    "--fill-b",
+                    'input[name="customer"]=QA_ConfB',
+                    "--submit-selector",
+                    'button[type="submit"]',
+                )
+                assert cc_res.returncode == 0, cc_res.stderr
+                assert json.loads(cc_res.stdout)["stale_overwrite_suspected"] is True
+
+                ci_ws = Path(temp) / "ci-audit-ws"
+                assert run(str(SCRIPTS / "init_workspace.py"), "--app", "CI Gym", "--url", base_url, "--depth", "quick", "--workspace", str(ci_ws)).returncode == 0
+                ci_sarif = ci_ws / "ci.sarif"
+                ci_res = run(
+                    str(SCRIPTS / "pw_probe.py"),
+                    str(ci_ws),
+                    "ci-audit",
+                    "--storage-state",
+                    str(admin_state),
+                    "--url",
+                    f"{base_url}/orders",
+                    "--max-pages",
+                    "4",
+                    "--sarif",
+                    str(ci_sarif),
+                    "--playwright-tests",
+                    "ts",
+                    "--fail-on",
+                    "none",
+                )
+                assert ci_res.returncode == 0, ci_res.stderr
+                ci_json = json.loads(ci_res.stdout)
+                assert ci_json["defects_found"] >= 1 and ci_sarif.is_file(), ci_json
+                assert list((ci_ws / "exported-tests").glob("*.spec.ts"))
+
                 # Verify BUG-09 (optimistic 409 rollback), BUG-10 (deep-link ?tab=confirmed), BUG-11 (SSE + citation) with browser_probes.js
                 with sync_playwright() as p2:
                     b2 = p2.chromium.launch(headless=True)
@@ -1033,6 +1137,29 @@ def main() -> int:
                     assert "Ticket #999" in pg.locator("#copilot-citations").inner_text()
                     drained_sse = pg.evaluate("window.__QA_DRAIN__()")
                     assert isinstance(drained_sse.get("graphqlErrors"), list)
+
+                    # Deep browser_probes.js: open Shadow DOM, low contrast WCAG AA, container overflow, redacted clientStorage secret
+                    pg.set_content("""
+                        <html><body>
+                          <div id="shadow-host"></div>
+                          <div id="ovf" class="card" style="width:160px;overflow-x:hidden"><div style="width:320px">wide</div></div>
+                          <p id="lowc" style="color:#b0b0b0;background:#ffffff;font-size:14px">Low contrast text</p>
+                          <input id="bad-in" aria-invalid="true">
+                          <script>
+                            const host = document.getElementById('shadow-host');
+                            const sr = host.attachShadow({mode: 'open'});
+                            sr.innerHTML = '<button style="width:12px;height:12px;padding:0">x</button>';
+                            localStorage.setItem('qa_jwt', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NSJ9.signaturepart');
+                          </script>
+                        </body></html>
+                    """)
+                    deep_aud = pg.evaluate("window.__QA_AUDIT__()")
+                    pg.evaluate("localStorage.removeItem('qa_jwt')")
+                    assert deep_aud.get("containerOverflowX"), deep_aud
+                    assert deep_aud.get("lowContrastText"), deep_aud
+                    assert deep_aud.get("unassociatedErrors"), deep_aud
+                    assert any(t["store"] == "localStorage" and t["key"] == "qa_jwt" for t in deep_aud.get("clientSecretExposure", [])), deep_aud
+                    assert any(s.get("height") == 12 for s in deep_aud.get("smallTargets", [])), deep_aud
                     ctx2.close()
                     b2.close()
         finally:
@@ -1137,6 +1264,30 @@ def main() -> int:
         dwb = load_workbook(demo_xlsx)
         assert dwb["Summary"]["E9"].value == "1440x900; 390x844"
         assert (demo_xlsx.parent / "DEFECTS.md").is_file()
+
+        # Verify qa_export.py (.spec.ts + .py + SARIF 2.1.0) & qa_cli.py unified CLI
+        demo_sarif = Path(temp) / "demo.sarif"
+        exp_res = run(
+            str(SCRIPTS / "build_report.py"),
+            str(demo_ws),
+            "--force",
+            "--output",
+            str(demo_xlsx),
+            "--playwright-tests",
+            "both",
+            "--sarif",
+            str(demo_sarif),
+        )
+        assert exp_res.returncode == 0, exp_res.stdout + exp_res.stderr
+        assert list((demo_xlsx.parent / "exported-tests").glob("*.spec.ts"))
+        assert list((demo_xlsx.parent / "exported-tests").glob("test_*.py"))
+        sarif_doc = json.loads(demo_sarif.read_text(encoding="utf-8"))
+        assert sarif_doc.get("version") == "2.1.0" and sarif_doc["runs"][0]["results"], sarif_doc
+
+        cli_help = run(str(SCRIPTS / "qa_cli.py"), "--help")
+        assert cli_help.returncode == 0 and "blackbox-qa" in cli_help.stdout
+        cli_val = run(str(SCRIPTS / "qa_cli.py"), "validate", str(demo_ws))
+        assert cli_val.returncode == 0, cli_val.stdout + cli_val.stderr
 
     print("All blackbox-ui-qa smoke tests passed.")
     return 0

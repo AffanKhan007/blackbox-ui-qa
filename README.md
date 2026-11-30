@@ -2,7 +2,7 @@
 
 **Turn any coding agent into an adversarial, evidence-backed QA engineer for web apps you can only test through the UI.**
 
-[![Version](https://img.shields.io/badge/version-2.3.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.0-blue)](CHANGELOG.md)
 [![CI](https://github.com/AffanKhan007/blackbox-ui-qa/actions/workflows/validate.yml/badge.svg)](https://github.com/AffanKhan007/blackbox-ui-qa/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB)](requirements.txt)
@@ -12,7 +12,7 @@
 
 When source code is unavailable, generic AI "QA" turns into shallow button-clicking that misses tax/rounding bugs, reload data loss, async search races, and direct-URL RBAC bypasses—or floods you with false alarms.
 
-`blackbox-ui-qa` installs in one command and gives Claude Code, OpenCode, Codex, Cursor, Windsurf, Gemini, and Copilot an adversarial black-box methodology, SSE-safe browser telemetry, deterministic Playwright probes, a strict secret-scan validator, and three ready-to-ship deliverables.
+`blackbox-ui-qa` installs in one command and gives Claude Code, OpenCode, Codex, Cursor, Windsurf, Gemini, and Copilot an adversarial black-box methodology, SSE-safe + Shadow-DOM browser telemetry, deterministic Playwright probes with semantic locators, a strict secret-scan validator, and exportable CI tests + SARIF diagnostics alongside three ready-to-ship deliverables.
 
 ### One-Line Install & First Run
 
@@ -35,7 +35,27 @@ Measured against our self-contained, zero-dependency 11-bug + 2-trap [Adversaria
 |---|---|---|---|---|---|
 | **Restricted Webview** (`js_eval: false`) | 8-bug baseline | `7 / 8` (`87.5%`) | `0` violations | `0` errors | Restored & clean |
 | **`pw_probe.py` + `browser_probes.js` + `ingest`** | 8-bug baseline | **`8 / 8` (`100.0%`)** in `24.13s` | **`0` violations** | **`0` errors** | Restored & clean |
-| **Full SPA/AI Gym Suite (`v2.3.0`)** | **11 bugs** (incl. `409` rollback, `?tab=` deep-link, SSE citation) | **`11 / 11` (`100.0%`)** in `36.0s` | **`0` violations** | **`0` errors** | Restored & clean |
+| **Full SPA/AI Gym Suite (`v3.0.0`, [`run_gym_benchmark.py`](evals/run_gym_benchmark.py))** | **11 bugs** (incl. `409` rollback, `?tab=` deep-link, SSE citation, `discover` + `.spec.ts`/SARIF) | **`11 / 11` (`100.0%`)** in `51.45s` | **`0` violations** | **`0` errors** | Restored & clean |
+
+Run the entire 11/11 benchmark yourself in one command (`pip install openpyxl playwright && playwright install chromium`):
+
+```bash
+python evals/run_gym_benchmark.py
+```
+
+---
+
+## How `blackbox-ui-qa` Compares
+
+| Capability | Ad-Hoc UI Prompting | Generic Browser MCP / CLI | Standard Playwright E2E Agents | `blackbox-ui-qa` (`v3.0.0`) |
+|---|---|---|---|---|
+| **External math / domain oracles (`calc/*.py`)** | No (trusts UI math) | No | Partial | **Yes (before observing UI)** |
+| **Shadow DOM + GraphQL `200` + 1.5s toast sensor** | Misses transient UI | Manual only | Partial | **Automatic (`browser_probes.js`)** |
+| **WCAG 2.2 AA contrast + focus + storage secret check** | No | No | Manual / plugins | **Built-in (`__QA_AUDIT__` + `a11y-keyboard`)** |
+| **Millisecond races, `409` mocks, multi-tab conflicts** | Flaky / misses timing | Script manually | Script manually | **1-command probes (`pw_probe.py`)** |
+| **6-way anomaly triage (zero invented bugs)** | High false positives | N/A | N/A | **Mandatory triage + `Needs Clarification`** |
+| **Hard evidence, secret & config-restore gate** | None | None | Partial | **`--strict` gate + SARIF 2.1.0** |
+| **CI regression export (`.spec.ts` / `.py`)** | No | No | Code-first only | **Compiles verified flows (`qa_export.py`)** |
 
 ---
 
@@ -64,13 +84,15 @@ flowchart LR
     Out --> Xlsx["QA_Report_*.xlsx\n(8 tabs + charts)"]
     Out --> Html["REPORT.html\n(self-contained + base64 shots)"]
     Out --> Md["DEFECTS.md\n(copy-paste tickets)"]
+    Out --> CI["exported-tests/ + .sarif\n(Playwright CI & Code Scanning)"]
 ```
 
-Every validated run generates three synchronized artifacts (or an interactive Excel runbook in `--guided-sheet` mode):
+Every validated run generates three synchronized deliverables (or an interactive Excel runbook in `--guided-sheet` mode), plus optional CI artifacts via [`scripts/qa_export.py`](scripts/qa_export.py):
 
 1. **[`REPORT.html`](https://affankhan007.github.io/blackbox-ui-qa/)** — Self-contained, XSS-escaped interactive HTML report with base64-inlined screenshots, KPI cards, and live filters.
 2. **[`DEFECTS.md`](examples/DEFECTS.md)** — Severity-sorted (`Critical` → `Enhancement`), copy-pasteable GitHub/Jira/Linear tickets with linked test-case oracles.
 3. **[`QA_Report_<app>.xlsx`](examples/demo_report.xlsx)** — Styled 8-sheet workbook (`Summary` with charts & reconciliation, `Test Cases`, `Defects`, `Coverage`, `Field Atlas`, `Relationships`, `Test Data & Config`, `Open Questions`).
+4. **Runnable `.spec.ts` / `.py` Tests & `SARIF 2.1.0`** — Pass `--playwright-tests ts|py|both` and `--sarif results.sarif` to compile reproduced defects/traces into CI regression specs and GitHub Code Scanning / VS Code SARIF diagnostics.
 
 Inspect tracked sample outputs in [`examples/`](examples/README.md). To render a local walkthrough video (`assets/demo.webm`, gitignored), run [`assets/record_demo.py`](assets/record_demo.py).
 
@@ -78,7 +100,7 @@ Inspect tracked sample outputs in [`examples/`](examples/README.md). To render a
 
 ## Installation & Depth Modes
 
-**Prerequisites:** Python `3.10+` with `openpyxl>=3.1` (`pip install -r requirements.txt`), plus any browser driver (host browser tool, Playwright MCP, Chrome DevTools MCP, or optional `pip install playwright && playwright install chromium`), or Guided Mode without a browser.
+**Prerequisites:** Python `3.10+` with `openpyxl>=3.1` (`pip install -r requirements.txt` or `pip install -e ".[browser]"` for the unified `blackbox-qa` CLI), plus any browser driver (host browser tool, Playwright MCP, Chrome DevTools MCP, or optional `pip install playwright && playwright install chromium`), or Guided Mode without a browser.
 
 | Method | Command |
 |---|---|
@@ -101,36 +123,43 @@ Supported `--host` / `-HostName` targets: `universal`, `claude`, `opencode`, `co
 
 ## CLI Quick Reference
 
-Core golden path (`scripts/` — pure stdlib except `build_report.py` needing `openpyxl` and optional `pw_probe.py` needing `playwright`):
+Core golden path (`scripts/` — pure stdlib except `build_report.py` needing `openpyxl` and optional `pw_probe.py` needing `playwright`; also callable via `python scripts/qa_cli.py` or `blackbox-qa` when installed):
 
 ```bash
 python scripts/init_workspace.py --app "Acme HR" --url "https://staging.example.com" --module Payroll --depth deep
 python scripts/pw_probe.py <ws> save-auth --login-url <url>/login --user admin --password "..." --out /tmp/qa_admin.json
+python scripts/pw_probe.py <ws> discover --storage-state /tmp/qa_admin.json --url <url>/orders --emit-atlas atlas_seed.json
 python scripts/pw_probe.py <ws> exec --storage-state /tmp/qa_admin.json --file steps.json
 python scripts/qa_record.py <ws> ingest --file bundle.json
 python scripts/validate_workspace.py <ws> --strict
-python scripts/build_report.py <ws>
+python scripts/build_report.py <ws> --playwright-tests ts --sarif results.sarif
 ```
 
 <details>
-<summary>All Playwright probes, guided round-trip, and diff commands</summary>
+<summary>All Playwright probes, zero-LLM CI audit, guided round-trip, and diff commands</summary>
 
 ```bash
-# Playwright probes (auto-injects scripts/browser_probes.js via addInitScript)
+# Playwright probes (auto-injects scripts/browser_probes.js + supports role=/label=/placeholder=/text=/testid=/CSS locators)
+python scripts/pw_probe.py <ws> discover --storage-state /tmp/qa_admin.json --url <url>/orders --max-pages 12
 python scripts/pw_probe.py <ws> sweep --storage-state /tmp/qa_admin.json --url <url>/orders --url "<url>/orders?tab=confirmed"
 python scripts/pw_probe.py <ws> deeplink-check --storage-state /tmp/qa_admin.json --url <url>/orders --click 'button[data-tab="confirmed"]' --expected-url-part tab=confirmed --watch-selector "#orders-tbody"
+python scripts/pw_probe.py <ws> conflict-check --storage-state /tmp/qa_admin.json --url <url>/orders/edit?id=1 --fill-a 'input[name="customer"]=QA_A' --fill-b 'input[name="customer"]=QA_B' --submit-selector 'button[type="submit"]'
+python scripts/pw_probe.py <ws> link-audit --storage-state /tmp/qa_admin.json --url <url>/orders
+python scripts/pw_probe.py <ws> ci-audit --storage-state /tmp/qa_admin.json --url <url>/orders --sarif results.sarif --playwright-tests ts
 python scripts/pw_probe.py <ws> a11y-keyboard --storage-state /tmp/qa_admin.json --url <url>/orders --tabs 25
 python scripts/pw_probe.py <ws> race-search --url <url>/orders --selector "#order-search" --query-a alpha --query-b beta
 python scripts/pw_probe.py <ws> double-submit --url <url>/orders --fill 'input[name="customer"]=QA_DBL' --submit-selector "#create-order-btn"
 python scripts/pw_probe.py <ws> reload-check --url <url>/orders/detail?id=1 --fill "#note-input=QA_NOTE" --submit-selector '#note-form button[type="submit"]' --watch-selector "#note-display"
 python scripts/pw_probe.py <ws> authz-url --login-url <url>/login --user viewer --password "..." --role viewer --target-url <url>/orders/edit?id=1
 
-# Guided execution sheet round-trip & cross-run diffing
+# Guided execution sheet round-trip, standalone export & cross-run diffing
 python scripts/build_report.py <ws> --guided-sheet
 python scripts/qa_record.py <ws> import-guided --file Guided_Execution_acme-hr.xlsx
+python scripts/qa_export.py <ws> --playwright-tests both --sarif results.sarif
 python scripts/qa_diff.py <baseline_ws> <current_ws>
 
-# Local 11-bug Adversarial Gym & test suite
+# Reproducible 11/11 Adversarial Gym & test suite
+python evals/run_gym_benchmark.py
 python evals/gym/server.py --port 8765
 python evals/score_gym_run.py <workspace> --json
 python examples/make_demo.py

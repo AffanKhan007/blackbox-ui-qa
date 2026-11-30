@@ -44,6 +44,7 @@ from qa_common import (
     steps_text,
     validate_workspace,
 )
+from qa_export import export_playwright_tests, export_sarif
 
 # ---------------------------------------------------------------------------
 # Styling
@@ -1583,6 +1584,13 @@ def main() -> int:
     parser.add_argument("--no-secret-scan", action="store_true", help="Skip the credential scan")
     parser.add_argument("--no-defects-md", action="store_true", help="Skip generating DEFECTS.md beside the workbook")
     parser.add_argument("--no-html-report", action="store_true", help="Skip generating REPORT.html beside the workbook")
+    parser.add_argument(
+        "--playwright-tests",
+        choices=["ts", "py", "both"],
+        default="",
+        help="Export runnable Playwright regression tests beside the report",
+    )
+    parser.add_argument("--sarif", default="", help="Write a SARIF 2.1.0 report JSON to this path")
     args = parser.parse_args()
 
     workspace = Path(args.workspace).expanduser().resolve()
@@ -1687,6 +1695,14 @@ def main() -> int:
         html_report = output.parent / "REPORT.html"
         build_html_report(loaded, stats, issues, html_report, incomplete=bool(errors))
         print(f"HTML report written: {html_report}")
+    if args.playwright_tests:
+        tests_dir = output.parent / "exported-tests"
+        for tpath in export_playwright_tests(loaded, tests_dir, fmt=args.playwright_tests):
+            print(f"Playwright test written: {tpath}")
+    if args.sarif:
+        sarif_path = Path(args.sarif).expanduser().resolve()
+        export_sarif(loaded, sarif_path)
+        print(f"SARIF written: {sarif_path}")
     print(
         f"Cases: {stats['cases_total']} | "
         f"Pass: {stats['status_counts'].get('Pass', 0)} | "

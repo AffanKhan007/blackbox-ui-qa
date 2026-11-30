@@ -2,6 +2,14 @@
 
 All notable changes to `blackbox-ui-qa` are documented here.
 
+## [3.0.0] — 2026-11-30
+
+- **Deep Browser Sensor (`scripts/browser_probes.js`):** Upgraded `window.__QA_AUDIT__()` with open Shadow DOM traversal (`depth <= 4`), scrollable/clipped container overflow (`containerOverflowX`), `aria-invalid` / `aria-describedby` association (`unassociatedErrors`), WCAG 2.2 AA contrast ratios over effective ancestor backgrounds (`lowContrastText`), and redacted `localStorage` / `sessionStorage` / readable-cookie secret checks (`clientSecretExposure`).
+- **Upgraded Playwright Probe Runner (`scripts/pw_probe.py`):** Added semantic locator resolution (`role=`, `label=`, `placeholder=`, `text=`, `testid=`, CSS fallback) matching exported tests, bounded read-only BFS crawler (`discover --emit-atlas`), declarative fault/network injection (`route_mock`, `clear_routes`, `offline` in `exec`), parallel-tab `conflict-check`, same-origin `link-audit`, and zero-LLM `ci-audit` (`--sarif`, `--playwright-tests`, `--fail-on`).
+- **CI Regression Test Compiler & SARIF 2.1.0 Export (`scripts/qa_export.py`, `scripts/build_report.py`):** Added `--playwright-tests ts|py|both` to generate runnable TypeScript (`.spec.ts`) and Python Playwright regression tests directly from reproduced defects and `pw_probe exec` traces, plus `--sarif <path>` for GitHub Code Scanning / VS Code SARIF integration.
+- **Unified CLI & Python Packaging (`scripts/qa_cli.py`, `pyproject.toml`):** Added `blackbox-qa <init|record|probe|validate|report|export|diff>` entrypoint and standard PEP 621 packaging metadata.
+- **One-Command Reproducible 11/11 Benchmark (`evals/run_gym_benchmark.py`):** Self-contained end-to-end runner booting `evals/gym/server.py`, running `pw_probe.py` + `calc/*.py` oracles, validating `--strict`, exporting SARIF + Playwright `.spec.ts`, and verifying `11 / 11` (`100.0%`) recall with `0` false-positive trap violations.
+
 ## [2.3.0] — 2026-11-26
 
 - **Higher Bug-Finding Precision & Lower Noise (`scripts/pw_probe.py`, `scripts/browser_probes.js`):** Added `deeplink-check` for SPA query/hash state survival across reload, query/fragment-safe `sweep` evidence naming (no overwrites across `?tab=` routes), `wait_stable` (SSE/WebSocket-safe settle) + `assert_clean` actions in `exec`, and deduplicated browser session lifecycle (`_probe_session`). Updated `window.__QA_AUDIT__()` to exempt inline prose links from `<24x24px` target warnings (WCAG 2.2 SC 2.5.8) and `<label>` hit-tests from `obscuredOrClipped`.

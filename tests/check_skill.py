@@ -58,6 +58,9 @@ def main() -> int:
         fail(f"CHANGELOG.md does not contain release heading for '{version}'")
     if evals_data.get("version") != version:
         fail(f"evals/evals.json version '{evals_data.get('version')}' does not match '{version}'")
+    pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    if f'version = "{version}"' not in pyproject_text:
+        fail(f"pyproject.toml version does not match SKILL.md version '{version}'")
 
     for entry in evals_data.get("evals") or []:
         for key in ("id", "archetype", "prompt", "expected_output", "must_catch", "must_not_hallucinate"):
@@ -110,13 +113,17 @@ def main() -> int:
         "install.sh",
         "install.ps1",
         "requirements.txt",
+        "pyproject.toml",
         "examples/DEFECTS.md",
         "examples/REPORT.html",
         "scripts/browser_probes.js",
         "scripts/pw_probe.py",
+        "scripts/qa_cli.py",
         "scripts/qa_diff.py",
+        "scripts/qa_export.py",
         "evals/gym/server.py",
         "evals/gym/ground_truth.json",
+        "evals/run_gym_benchmark.py",
         "evals/score_gym_run.py",
     ]:
         if not (ROOT / required).exists():

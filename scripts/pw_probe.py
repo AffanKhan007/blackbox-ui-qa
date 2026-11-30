@@ -9,6 +9,7 @@ run_contract.authorized_origins and staging_confirmed, and redacts saved telemet
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from contextlib import contextmanager
 import hashlib
 import json
@@ -16,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from qa_common import (
     as_list,
@@ -58,11 +59,20 @@ def _parse_viewport(text: str) -> dict[str, int]:
     return {"width": int(w), "height": int(h)}
 
 
+_LOCATOR_PREFIXES = ("role=", "label=", "placeholder=", "text=", "testid=", "css=")
+
+
 def _parse_fill(pair: str) -> tuple[str, str]:
-    """Split selector=value at the first '=' outside brackets/quotes."""
+    """Split selector=value at the first '=' outside prefixes, brackets, and quotes."""
+    start = 0
+    for pref in _LOCATOR_PREFIXES:
+        if pair.startswith(pref):
+            start = len(pref)
+            break
     depth = 0
     quote = ""
-    for idx, ch in enumerate(pair):
+    for idx in range(start, len(pair)):
+        ch = pair[idx]
         if quote:
             if ch == quote and (idx == 0 or pair[idx - 1] != "\\"):
                 quote = ""
@@ -75,6 +85,28 @@ def _parse_fill(pair: str) -> tuple[str, str]:
         elif ch == "=" and depth == 0:
             return pair[:idx], pair[idx + 1 :]
     raise SystemExit(f"ERROR: --fill expects selector=value, got '{pair}'.")
+
+
+def _locate(page, target: str):
+    """Resolve CSS or semantic locator syntax (role=, label=, placeholder=, text=, testid=, css=)."""
+    if target.startswith("role="):
+        body = target[5:]
+        if "[name=" in body:
+            role_part, name_part = body.split("[name=", 1)
+            name_val = name_part.rstrip("]").strip().strip("\"'")
+            return page.get_by_role(role_part.strip(), name=name_val)
+        return page.get_by_role(body.strip())
+    if target.startswith("label="):
+        return page.get_by_label(target[6:])
+    if target.startswith("placeholder="):
+        return page.get_by_placeholder(target[12:])
+    if target.startswith("text="):
+        return page.get_by_text(target[5:])
+    if target.startswith("testid="):
+        return page.get_by_test_id(target[7:])
+    if target.startswith("css="):
+        return page.locator(target[4:])
+    return page.locator(target)
 
 
 def _redact_obj(obj: Any) -> Any:
@@ -135,11 +167,11 @@ def _login_if_needed(page, args: argparse.Namespace, authorized_origins: list[st
     _check_origin(args.login_url, authorized_origins)
     page.goto(args.login_url, wait_until="domcontentloaded")
     if getattr(args, "user", ""):
-        page.fill(args.user_sel, args.user)
+        _locate(page, args.user_sel).first.fill(args.user)
     if getattr(args, "password", ""):
-        page.fill(args.pass_sel, args.password)
+        _locate(page, args.pass_sel).first.fill(args.password)
     if getattr(args, "submit_sel", ""):
-        page.click(args.submit_sel)
+        _locate(page, args.submit_sel).first.click()
         page.wait_for_load_state("domcontentloaded")
         page.wait_for_timeout(150)
 
@@ -277,7 +309,7 @@ def cmd_race_search(workspace: Path, meta: dict, args: argparse.Namespace, p) ->
             lambda r: requests_seen.append({"url": redact_text(r.url), "status": r.status}),
         )
 
-        locator = page.locator(args.selector)
+        locator = _locate(page, args.selector).first
         locator.fill(args.query_a)
         page.wait_for_timeout(args.delay_ms)
         locator.fill(args.query_b)
@@ -286,7 +318,7 @@ def cmd_race_search(workspace: Path, meta: dict, args: argparse.Namespace, p) ->
         input_val = locator.input_value()
         settled_text = ""
         if args.result_selector:
-            settled_text = redact_text(page.locator(args.result_selector).inner_text())
+            settled_text = redact_text(_locate(page, args.result_selector).first.inner_text())
         probes = _drain_and_audit(page)
         out = {
             "ok": True,
@@ -308,10 +340,10 @@ def cmd_double_submit(workspace: Path, meta: dict, args: argparse.Namespace, p) 
     _require_staging(meta, "double-submit")
     with _probe_session(workspace, meta, args, p, target_urls=[args.url]) as (_origins, _ctx, page):
         page.goto(args.url, wait_until="domcontentloaded")
-        before_count = page.locator(args.count_selector).count() if args.count_selector else None
+        before_count = _locate(page, args.count_selector).count() if args.count_selector else None
         for pair in args.fill or []:
             sel, val = _parse_fill(pair)
-            page.fill(sel, val)
+            _locate(page, sel).first.fill(val)
 
         post_events: list[dict] = []
         page.on(
@@ -321,13 +353,13 @@ def cmd_double_submit(workspace: Path, meta: dict, args: argparse.Namespace, p) 
             else None,
         )
 
-        btn = page.locator(args.submit_selector)
+        btn = _locate(page, args.submit_selector).first
         # Trigger two back-to-back clicks without awaiting navigation between them
         btn.click(no_wait_after=True)
         btn.click(no_wait_after=True)
         page.wait_for_timeout(args.settle_ms)
 
-        after_count = page.locator(args.count_selector).count() if args.count_selector else None
+        after_count = _locate(page, args.count_selector).count() if args.count_selector else None
         probes = _drain_and_audit(page)
         out = {
             "ok": True,
@@ -348,24 +380,24 @@ def cmd_reload_check(workspace: Path, meta: dict, args: argparse.Namespace, p) -
     _require_staging(meta, "reload-check")
     with _probe_session(workspace, meta, args, p, target_urls=[args.url]) as (_origins, _ctx, page):
         page.goto(args.url, wait_until="domcontentloaded")
-        before_text = redact_text(page.locator(args.watch_selector).inner_text())
+        before_text = redact_text(_locate(page, args.watch_selector).first.inner_text())
 
         for pair in args.fill or []:
             sel, val = _parse_fill(pair)
-            page.fill(sel, val)
+            _locate(page, sel).first.fill(val)
 
         network_during_action: list[dict] = []
         page.on(
             "request",
             lambda req: network_during_action.append({"method": req.method, "url": redact_text(req.url)}),
         )
-        page.click(args.submit_selector)
+        _locate(page, args.submit_selector).first.click()
         page.wait_for_timeout(args.settle_ms)
-        immediate_text = redact_text(page.locator(args.watch_selector).inner_text())
+        immediate_text = redact_text(_locate(page, args.watch_selector).first.inner_text())
 
         page.reload(wait_until="domcontentloaded")
         page.wait_for_timeout(args.settle_ms)
-        post_reload_text = redact_text(page.locator(args.watch_selector).inner_text())
+        post_reload_text = redact_text(_locate(page, args.watch_selector).first.inner_text())
 
         probes = _drain_and_audit(page)
         out = {
@@ -414,17 +446,17 @@ def cmd_save_auth(workspace: Path, meta: dict, args: argparse.Namespace, p) -> d
     with _probe_session(workspace, meta, args, p, target_urls=[login_url], run_login=False) as (_origins, context, page):
         page.goto(login_url, wait_until="domcontentloaded")
         if args.user:
-            page.fill(args.user_sel, args.user)
+            _locate(page, args.user_sel).first.fill(args.user)
         if args.password:
-            page.fill(args.pass_sel, args.password)
+            _locate(page, args.pass_sel).first.fill(args.password)
         for pair in args.fill or []:
             sel, val = _parse_fill(pair)
-            page.fill(sel, val)
+            _locate(page, sel).first.fill(val)
         if (args.user or args.password) and args.submit_sel:
-            page.click(args.submit_sel)
+            _locate(page, args.submit_sel).first.click()
             page.wait_for_load_state("domcontentloaded")
         for sel in args.click or []:
-            page.click(sel)
+            _locate(page, sel).first.click()
         if args.wait_ms > 0:
             page.wait_for_timeout(args.wait_ms)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -443,16 +475,16 @@ def cmd_deeplink_check(workspace: Path, meta: dict, args: argparse.Namespace, p)
         page.goto(args.url, wait_until="domcontentloaded")
         page.wait_for_timeout(args.settle_ms)
         if args.click:
-            page.locator(args.click).first.click()
+            _locate(page, args.click).first.click()
             page.wait_for_timeout(args.settle_ms)
 
         before_url = redact_text(page.url)
-        before_text = redact_text(page.locator(args.watch_selector).first.inner_text())[:800]
+        before_text = redact_text(_locate(page, args.watch_selector).first.inner_text())[:800]
 
         page.reload(wait_until="domcontentloaded")
         page.wait_for_timeout(args.settle_ms)
         after_url = redact_text(page.url)
-        after_text = redact_text(page.locator(args.watch_selector).first.inner_text())[:800]
+        after_text = redact_text(_locate(page, args.watch_selector).first.inner_text())[:800]
 
         url_ok = (args.expected_url_part in after_url) if args.expected_url_part else (after_url == before_url)
         text_preserved = before_text == after_text
@@ -504,113 +536,164 @@ def cmd_exec(workspace: Path, meta: dict, args: argparse.Namespace, p) -> dict:
     step_logs: list[dict[str, Any]] = []
     ok = True
     failed_reason = ""
+    mocked_routes: list[tuple[str, Any]] = []
+    offline_active = False
     with _probe_session(
         workspace, meta, args, p, target_urls=goto_urls, viewport=vp, raw_state=raw_state
-    ) as (_origins, _ctx, page):
-        for idx, step in enumerate(payload["steps"], 1):
-            if not isinstance(step, dict) or not as_text(step.get("action")):
-                raise SystemExit(f"ERROR: exec step #{idx} must be an object with 'action'.")
-            act = as_text(step["action"]).lower()
-            rec: dict[str, Any] = {"step": idx, "action": act, "ok": True}
-            try:
-                if act == "goto":
-                    resp = page.goto(as_text(step["url"]), wait_until=as_text(step.get("wait_until")) or "domcontentloaded")
-                    rec["url"] = redact_text(page.url)
-                    rec["status"] = resp.status if resp else None
-                elif act == "fill":
-                    page.fill(as_text(step["selector"]), as_text(step.get("value")))
-                    rec["selector"] = as_text(step["selector"])
-                elif act == "click":
-                    loc = page.locator(as_text(step["selector"]))
-                    (loc.first if step.get("first") else loc).click(no_wait_after=bool(step.get("no_wait_after")))
-                    rec["selector"] = as_text(step["selector"])
-                elif act == "select":
-                    page.select_option(as_text(step["selector"]), as_text(step.get("value")))
-                    rec["selector"] = as_text(step["selector"])
-                elif act == "check":
-                    page.check(as_text(step["selector"]))
-                    rec["selector"] = as_text(step["selector"])
-                elif act == "uncheck":
-                    page.uncheck(as_text(step["selector"]))
-                    rec["selector"] = as_text(step["selector"])
-                elif act == "press":
-                    target_sel = as_text(step.get("selector"))
-                    if target_sel:
-                        page.press(target_sel, as_text(step["key"]))
-                    else:
-                        page.keyboard.press(as_text(step["key"]))
-                    rec["key"] = as_text(step["key"])
-                elif act == "wait":
-                    ms = int(step.get("ms", 300))
-                    page.wait_for_timeout(ms)
-                    rec["ms"] = ms
-                elif act == "wait_stable":
-                    settle_ms = int(step.get("settle_ms", 350))
-                    timeout_ms = int(step.get("timeout_ms", 5000))
-                    rec["settled"] = _wait_dom_stable(page, settle_ms=settle_ms, timeout_ms=timeout_ms)
-                elif act == "wait_for":
-                    timeout_ms = int(step.get("timeout_ms", 5000))
-                    page.wait_for_selector(as_text(step["selector"]), timeout=timeout_ms)
-                    rec["selector"] = as_text(step["selector"])
-                elif act == "reload":
-                    resp = page.reload(wait_until="domcontentloaded")
-                    rec["status"] = resp.status if resp else None
-                elif act == "screenshot":
-                    raw_name = as_text(step.get("name")) or f"step_{idx}"
-                    name = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_name).strip("-") or f"step_{idx}"
-                    shot_rel = f"evidence/screenshots/{name}.png"
-                    shot_abs = workspace / shot_rel
-                    shot_abs.parent.mkdir(parents=True, exist_ok=True)
-                    page.screenshot(path=str(shot_abs), full_page=bool(step.get("full_page")))
-                    rec["screenshot"] = shot_rel
-                elif act == "assert_text":
-                    loc = page.locator(as_text(step["selector"]))
-                    actual_txt = redact_text((loc.first if step.get("first") else loc).inner_text())
-                    rec["actual"] = actual_txt
-                    if "equals" in step and actual_txt != as_text(step["equals"]):
-                        raise AssertionError(f"Expected text == '{step['equals']}', got '{actual_txt}'")
-                    if "contains" in step and as_text(step["contains"]) not in actual_txt:
-                        raise AssertionError(f"Expected text containing '{step['contains']}', got '{actual_txt}'")
-                elif act == "assert_visible":
-                    vis = page.locator(as_text(step["selector"])).first.is_visible()
-                    rec["visible"] = vis
-                    if not vis:
-                        raise AssertionError(f"Locator '{step['selector']}' is not visible")
-                elif act == "assert_url":
-                    cur = redact_text(page.url)
-                    rec["url"] = cur
-                    if "contains" in step and as_text(step["contains"]) not in cur:
-                        raise AssertionError(f"Expected URL containing '{step['contains']}', got '{cur}'")
-                elif act == "assert_clean":
-                    snap = _drain_and_audit(page)
-                    tel = snap.get("telemetry") or {}
-                    allow_statuses = {int(s) for s in step.get("allow_statuses") or []}
-                    net_errs = [n for n in tel.get("networkFailures") or [] if n.get("status") not in allow_statuses]
-                    found = []
-                    for key in ("consoleErrors", "pageErrors", "unhandledRejections", "graphqlErrors"):
-                        if tel.get(key):
-                            found.append(f"{key}={len(tel[key])}")
-                    if net_errs:
-                        found.append(f"networkFailures={len(net_errs)}")
-                    rec["audit"] = snap
-                    if found:
-                        raise AssertionError("Runtime errors detected: " + ", ".join(found))
-                elif act == "audit":
-                    rec["audit"] = _drain_and_audit(page)
-                else:
-                    raise SystemExit(f"ERROR: Unsupported exec action '{act}' at step #{idx}.")
-            except SystemExit:
-                raise
-            except Exception as exc:
-                rec["ok"] = False
-                rec["error"] = redact_text(str(exc))
-                ok = False
-                failed_reason = f"step #{idx} ({act}): {rec['error']}"
-                step_logs.append(rec)
-                break
-            step_logs.append(rec)
+    ) as (_origins, ctx, page):
+        try:
+            for idx, step in enumerate(payload["steps"], 1):
+                if not isinstance(step, dict) or not as_text(step.get("action")):
+                    raise SystemExit(f"ERROR: exec step #{idx} must be an object with 'action'.")
+                act = as_text(step["action"]).lower()
+                rec: dict[str, Any] = {"step": idx, "action": act, "ok": True}
+                try:
+                    if act == "goto":
+                        resp = page.goto(as_text(step["url"]), wait_until=as_text(step.get("wait_until")) or "domcontentloaded")
+                        rec["url"] = redact_text(page.url)
+                        rec["status"] = resp.status if resp else None
+                    elif act == "fill":
+                        _locate(page, as_text(step["selector"])).first.fill(as_text(step.get("value")))
+                        rec["selector"] = as_text(step["selector"])
+                    elif act == "click":
+                        loc = _locate(page, as_text(step["selector"]))
+                        (loc.first if step.get("first") else loc).click(no_wait_after=bool(step.get("no_wait_after")))
+                        rec["selector"] = as_text(step["selector"])
+                    elif act == "select":
+                        _locate(page, as_text(step["selector"])).first.select_option(as_text(step.get("value")))
+                        rec["selector"] = as_text(step["selector"])
+                    elif act == "check":
+                        _locate(page, as_text(step["selector"])).first.check()
+                        rec["selector"] = as_text(step["selector"])
+                    elif act == "uncheck":
+                        _locate(page, as_text(step["selector"])).first.uncheck()
+                        rec["selector"] = as_text(step["selector"])
+                    elif act == "press":
+                        target_sel = as_text(step.get("selector"))
+                        if target_sel:
+                            _locate(page, target_sel).first.press(as_text(step["key"]))
+                        else:
+                            page.keyboard.press(as_text(step["key"]))
+                        rec["key"] = as_text(step["key"])
+                    elif act == "wait":
+                        ms = int(step.get("ms", 300))
+                        page.wait_for_timeout(ms)
+                        rec["ms"] = ms
+                    elif act == "wait_stable":
+                        settle_ms = int(step.get("settle_ms", 350))
+                        timeout_ms = int(step.get("timeout_ms", 5000))
+                        rec["settled"] = _wait_dom_stable(page, settle_ms=settle_ms, timeout_ms=timeout_ms)
+                    elif act == "wait_for":
+                        timeout_ms = int(step.get("timeout_ms", 5000))
+                        _locate(page, as_text(step["selector"])).first.wait_for(timeout=timeout_ms)
+                        rec["selector"] = as_text(step["selector"])
+                    elif act == "reload":
+                        resp = page.reload(wait_until="domcontentloaded")
+                        rec["status"] = resp.status if resp else None
+                    elif act == "screenshot":
+                        raw_name = as_text(step.get("name")) or f"step_{idx}"
+                        name = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_name).strip("-") or f"step_{idx}"
+                        shot_rel = f"evidence/screenshots/{name}.png"
+                        shot_abs = workspace / shot_rel
+                        shot_abs.parent.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(shot_abs), full_page=bool(step.get("full_page")))
+                        rec["screenshot"] = shot_rel
+                    elif act == "route_mock":
+                        pattern = as_text(step.get("url"))
+                        if not pattern:
+                            raise SystemExit(f"ERROR: exec route_mock #{idx} requires 'url'.")
+                        abort = bool(step.get("abort"))
+                        err_code = as_text(step.get("error_code")) or "failed"
+                        status = int(step.get("status", 200))
+                        body_raw = step.get("body", "")
+                        is_json = isinstance(body_raw, (dict, list))
+                        body_str = json.dumps(body_raw, ensure_ascii=False) if is_json else as_text(body_raw)
+                        ctype = as_text(step.get("content_type")) or ("application/json" if is_json else "text/plain")
 
-        probes = _drain_and_audit(page)
+                        def _make_handler(_abort=abort, _err=err_code, _st=status, _bd=body_str, _ct=ctype):
+                            def _handler(route):
+                                if _abort:
+                                    route.abort(error_code=_err)
+                                else:
+                                    route.fulfill(status=_st, content_type=_ct, body=_bd)
+                            return _handler
+
+                        handler = _make_handler()
+                        page.route(pattern, handler)
+                        mocked_routes.append((pattern, handler))
+                        rec["url"] = pattern
+                        rec["status"] = "abort" if abort else status
+                    elif act == "clear_routes":
+                        for pat, handler in reversed(mocked_routes):
+                            try:
+                                page.unroute(pat, handler)
+                            except Exception:
+                                pass
+                        mocked_routes.clear()
+                    elif act == "offline":
+                        enabled = bool(step.get("enabled", True))
+                        ctx.set_offline(enabled)
+                        offline_active = enabled
+                        rec["enabled"] = enabled
+                    elif act == "assert_text":
+                        loc = _locate(page, as_text(step["selector"]))
+                        actual_txt = redact_text((loc.first if step.get("first") else loc).inner_text())
+                        rec["actual"] = actual_txt
+                        if "equals" in step and actual_txt != as_text(step["equals"]):
+                            raise AssertionError(f"Expected text == '{step['equals']}', got '{actual_txt}'")
+                        if "contains" in step and as_text(step["contains"]) not in actual_txt:
+                            raise AssertionError(f"Expected text containing '{step['contains']}', got '{actual_txt}'")
+                    elif act == "assert_visible":
+                        vis = _locate(page, as_text(step["selector"])).first.is_visible()
+                        rec["visible"] = vis
+                        if not vis:
+                            raise AssertionError(f"Locator '{step['selector']}' is not visible")
+                    elif act == "assert_url":
+                        cur = redact_text(page.url)
+                        rec["url"] = cur
+                        if "contains" in step and as_text(step["contains"]) not in cur:
+                            raise AssertionError(f"Expected URL containing '{step['contains']}', got '{cur}'")
+                    elif act == "assert_clean":
+                        snap = _drain_and_audit(page)
+                        tel = snap.get("telemetry") or {}
+                        allow_statuses = {int(s) for s in step.get("allow_statuses") or []}
+                        net_errs = [n for n in tel.get("networkFailures") or [] if n.get("status") not in allow_statuses]
+                        found = []
+                        for key in ("consoleErrors", "pageErrors", "unhandledRejections", "graphqlErrors"):
+                            if tel.get(key):
+                                found.append(f"{key}={len(tel[key])}")
+                        if net_errs:
+                            found.append(f"networkFailures={len(net_errs)}")
+                        rec["audit"] = snap
+                        if found:
+                            raise AssertionError("Runtime errors detected: " + ", ".join(found))
+                    elif act == "audit":
+                        rec["audit"] = _drain_and_audit(page)
+                    else:
+                        raise SystemExit(f"ERROR: Unsupported exec action '{act}' at step #{idx}.")
+                except SystemExit:
+                    raise
+                except Exception as exc:
+                    rec["ok"] = False
+                    rec["error"] = redact_text(str(exc))
+                    ok = False
+                    failed_reason = f"step #{idx} ({act}): {rec['error']}"
+                    step_logs.append(rec)
+                    break
+                step_logs.append(rec)
+
+            probes = _drain_and_audit(page)
+        finally:
+            for pat, handler in reversed(mocked_routes):
+                try:
+                    page.unroute(pat, handler)
+                except Exception:
+                    pass
+            if offline_active:
+                try:
+                    ctx.set_offline(False)
+                except Exception:
+                    pass
         out = {
             "ok": ok,
             "command": "exec",
@@ -682,7 +765,7 @@ def cmd_a11y_keyboard(workspace: Path, meta: dict, args: argparse.Namespace, p) 
 
         escape_result: dict[str, Any] | None = None
         if args.dialog_trigger:
-            page.locator(args.dialog_trigger).first.click()
+            _locate(page, args.dialog_trigger).first.click()
             page.wait_for_timeout(150)
             before_esc = page.evaluate("document.querySelectorAll('[role=\"dialog\"], dialog[open]').length")
             page.keyboard.press("Escape")
@@ -713,6 +796,648 @@ def cmd_a11y_keyboard(workspace: Path, meta: dict, args: argparse.Namespace, p) 
         }
         _save_probe_artifacts(workspace, page, args.out_prefix, out)
         return out
+
+
+_DISCOVER_JS = """() => {
+  const seenRoots = new Set();
+  const elements = [];
+  function walk(root, depth) {
+    if (!root || seenRoots.has(root) || depth > 4) return;
+    seenRoots.add(root);
+    const list = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (const el of list) {
+      elements.push(el);
+      if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+    }
+  }
+  walk(document, 0);
+
+  const labelFor = (el) => {
+    const lbl = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.innerText || el.value || '').trim().replace(/\\s+/g, ' ');
+    return lbl.slice(0, 80);
+  };
+  const suggestLocator = (el) => {
+    const tid = el.getAttribute('data-testid') || el.getAttribute('data-test');
+    if (tid) return `testid=${tid}`;
+    const aria = el.getAttribute('aria-label');
+    if (aria) return `label=${aria.slice(0, 60)}`;
+    const tag = el.tagName.toLowerCase();
+    const role = el.getAttribute('role') || (tag === 'button' ? 'button' : (tag === 'a' ? 'link' : ''));
+    const txt = (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 50);
+    if (role && txt) return `role=${role}[name="${txt.replace(/"/g, '')}"]`;
+    const ph = el.getAttribute('placeholder');
+    if (ph) return `placeholder=${ph.slice(0, 60)}`;
+    if (el.id) return `#${el.id}`;
+    const name = el.getAttribute('name');
+    if (name) return `${tag}[name="${name}"]`;
+    return tag;
+  };
+
+  const links = [];
+  const seenHref = new Set();
+  const controls = [];
+  const seenCtrl = new Set();
+  let shadowHosts = 0;
+
+  for (const el of elements) {
+    if (el.shadowRoot) shadowHosts += 1;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a' && el.hasAttribute('href')) {
+      const href = el.getAttribute('href') || '';
+      if (href && !seenHref.has(href) && links.length < 80) {
+        seenHref.add(href);
+        links.push({ href, text: labelFor(el) });
+      }
+    }
+    const isInteractive =
+      tag === 'button' ||
+      tag === 'input' ||
+      tag === 'select' ||
+      tag === 'textarea' ||
+      el.getAttribute('role') === 'tab' ||
+      el.getAttribute('role') === 'button';
+    if (isInteractive && controls.length < 80) {
+      const loc = suggestLocator(el);
+      const key = `${tag}|${loc}`;
+      if (!seenCtrl.has(key)) {
+        seenCtrl.add(key);
+        controls.push({
+          tag,
+          type: el.getAttribute('type') || el.getAttribute('role') || tag,
+          label: labelFor(el) || el.getAttribute('name') || el.id || loc,
+          locator: loc,
+        });
+      }
+    }
+  }
+  return {
+    title: (document.title || '').slice(0, 120),
+    shadowHosts,
+    links,
+    controls,
+  };
+}"""
+
+
+def _normalize_crawl_url(base_url: str, href: str, allowed_origins: set[str]) -> str | None:
+    raw = (href or "").strip()
+    if not raw or raw.startswith(("mailto:", "tel:", "javascript:", "data:")):
+        return None
+    full = urljoin(base_url, raw)
+    parsed = urlparse(full)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+    if allowed_origins and origin not in allowed_origins:
+        return None
+    lower_path = parsed.path.lower()
+    if any(tok in lower_path for tok in ("/logout", "/signout", "/sign-out", "/log-out")):
+        return None
+    if parsed.fragment and not parsed.fragment.startswith("/"):
+        return parsed._replace(fragment="").geturl()
+    return parsed.geturl()
+
+
+def _crawl_routes(page, start_url: str, origins: list[str], *, max_pages: int, wait_ms: int) -> list[dict[str, Any]]:
+    start_parsed = urlparse(start_url)
+    start_origin = f"{start_parsed.scheme}://{start_parsed.netloc}".lower()
+    allowed = {f"{urlparse(o).scheme}://{urlparse(o).netloc}".lower() for o in origins if o} or {start_origin}
+
+    queue: deque[str] = deque([start_url])
+    visited: set[str] = set()
+    pages_out: list[dict[str, Any]] = []
+
+    while queue and len(visited) < max_pages:
+        target = queue.popleft()
+        if target in visited:
+            continue
+        visited.add(target)
+        resp = page.goto(target, wait_until="domcontentloaded")
+        page.wait_for_timeout(wait_ms)
+        info = page.evaluate(_DISCOVER_JS)
+        probes = _drain_and_audit(page)
+        final_url = redact_text(page.url)
+        pages_out.append(
+            {
+                "url": final_url,
+                "status": resp.status if resp else None,
+                "title": redact_text(as_text(info.get("title"))),
+                "shadow_hosts": int(info.get("shadowHosts") or 0),
+                "controls": info.get("controls") or [],
+                "links_found": len(info.get("links") or []),
+                **probes,
+            }
+        )
+        for item in info.get("links") or []:
+            nxt = _normalize_crawl_url(page.url, as_text(item.get("href")), allowed)
+            if nxt and nxt not in visited and len(visited) + len(queue) < max_pages * 3:
+                queue.append(nxt)
+    return pages_out
+
+
+def cmd_discover(workspace: Path, meta: dict, args: argparse.Namespace, p) -> dict:
+    vp = _parse_viewport(args.viewport)
+    with _probe_session(workspace, meta, args, p, target_urls=[args.url], viewport=vp) as (origins, _ctx, page):
+        pages = _crawl_routes(page, args.url, origins, max_pages=args.max_pages, wait_ms=args.wait_ms)
+        atlas_controls: list[dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for pg in pages:
+            route_path = urlparse(pg["url"]).path or "/"
+            for ctrl in pg.get("controls") or []:
+                lbl = as_text(ctrl.get("label")) or as_text(ctrl.get("locator"))
+                key = f"{route_path}|{lbl}"
+                if key in seen_names:
+                    continue
+                seen_names.add(key)
+                atlas_controls.append(
+                    {
+                        "page_or_route": route_path,
+                        "control_name": lbl[:80],
+                        "control_type": as_text(ctrl.get("type")) or as_text(ctrl.get("tag")),
+                        "locator": as_text(ctrl.get("locator")),
+                        "coverage_mode": "Deep" if len(atlas_controls) < 12 else "Sweep",
+                        "tested_by": [],
+                        "notes": "Auto-discovered by pw_probe discover (verify business intent & add oracle expectations).",
+                    }
+                )
+
+        if args.emit_atlas:
+            atlas_path = Path(args.emit_atlas).expanduser().resolve()
+            write_json_atomic(atlas_path, {"controls": atlas_controls})
+
+        out = {
+            "ok": True,
+            "command": "discover",
+            "start_url": redact_text(args.url),
+            "viewport": args.viewport,
+            "routes_visited": [pg["url"] for pg in pages],
+            "controls_discovered": len(atlas_controls),
+            **({"atlas_path": str(Path(args.emit_atlas).expanduser().resolve())} if args.emit_atlas else {}),
+            "pages": pages,
+        }
+        if args.out_prefix:
+            out["evidence_json"] = _save_evidence_json(workspace, f"evidence/network/{args.out_prefix}.json", out)
+        return out
+
+
+def cmd_conflict_check(workspace: Path, meta: dict, args: argparse.Namespace, p) -> dict:
+    _require_staging(meta, "conflict-check")
+    vp = _parse_viewport(args.viewport)
+    with _probe_session(workspace, meta, args, p, target_urls=[args.url], viewport=vp) as (_origins, ctx, page_a):
+        page_a.goto(args.url, wait_until="domcontentloaded")
+        page_a.wait_for_timeout(args.settle_ms)
+
+        page_b = ctx.new_page()
+        page_b.add_init_script(path=str(PROBE_JS_PATH))
+        try:
+            page_b.goto(args.url, wait_until="domcontentloaded")
+            page_b.wait_for_timeout(args.settle_ms)
+
+            initial_text = (
+                redact_text(_locate(page_a, args.watch_selector).first.inner_text())
+                if args.watch_selector
+                else ""
+            )
+
+            for pair in args.fill_a or []:
+                sel, val = _parse_fill(pair)
+                _locate(page_a, sel).first.fill(val)
+            for pair in args.fill_b or []:
+                sel, val = _parse_fill(pair)
+                _locate(page_b, sel).first.fill(val)
+
+            b_responses: list[dict[str, Any]] = []
+            page_b.on(
+                "response",
+                lambda r: b_responses.append({"url": redact_text(r.url), "status": r.status, "method": r.request.method})
+                if r.request.method != "GET" or r.status >= 400
+                else None,
+            )
+
+            _locate(page_a, args.submit_selector).first.click()
+            page_a.wait_for_timeout(args.settle_ms)
+            _locate(page_b, args.submit_selector).first.click()
+            page_b.wait_for_timeout(args.settle_ms)
+
+            b_after_submit = (
+                redact_text(_locate(page_b, args.watch_selector).first.inner_text())
+                if args.watch_selector
+                else ""
+            )
+            page_b.reload(wait_until="domcontentloaded")
+            page_b.wait_for_timeout(args.settle_ms)
+            b_after_reload = (
+                redact_text(_locate(page_b, args.watch_selector).first.inner_text())
+                if args.watch_selector
+                else ""
+            )
+            probes = _drain_and_audit(page_b)
+        finally:
+            page_b.close()
+
+        conflict_rejected = any(r.get("status") in (409, 412) for r in b_responses)
+        out = {
+            "ok": True,
+            "command": "conflict-check",
+            "url": redact_text(args.url),
+            "initial_text": initial_text,
+            "page_b_responses": b_responses,
+            "conflict_rejected": conflict_rejected,
+            "stale_overwrite_suspected": not conflict_rejected,
+            "page_b_after_submit": b_after_submit,
+            "page_b_after_reload": b_after_reload,
+            **probes,
+        }
+        if args.out_prefix:
+            out["evidence_json"] = _save_evidence_json(workspace, f"evidence/network/{args.out_prefix}.json", out)
+        return out
+
+
+def cmd_link_audit(workspace: Path, meta: dict, args: argparse.Namespace, p) -> dict:
+    with _probe_session(workspace, meta, args, p, target_urls=[args.url]) as (origins, ctx, page):
+        page.goto(args.url, wait_until="domcontentloaded")
+        page.wait_for_timeout(args.wait_ms)
+        info = page.evaluate(_DISCOVER_JS)
+        start_parsed = urlparse(page.url)
+        allowed = {f"{urlparse(o).scheme}://{urlparse(o).netloc}".lower() for o in origins if o} or {
+            f"{start_parsed.scheme}://{start_parsed.netloc}".lower()
+        }
+
+        candidates: list[str] = []
+        seen: set[str] = set()
+        for item in info.get("links") or []:
+            nxt = _normalize_crawl_url(page.url, as_text(item.get("href")), allowed)
+            if nxt and nxt not in seen:
+                seen.add(nxt)
+                candidates.append(nxt)
+                if len(candidates) >= args.max_links:
+                    break
+
+        results: list[dict[str, Any]] = []
+        broken: list[dict[str, Any]] = []
+        for link_url in candidates:
+            try:
+                resp = ctx.request.get(link_url, timeout=10000)
+                rec = {"url": redact_text(link_url), "status": resp.status, "ok": resp.status < 400}
+            except Exception as exc:
+                rec = {"url": redact_text(link_url), "status": None, "ok": False, "error": redact_text(str(exc))}
+            results.append(rec)
+            if not rec["ok"]:
+                broken.append(rec)
+
+        out = {
+            "ok": True,
+            "command": "link-audit",
+            "url": redact_text(page.url),
+            "checked_count": len(results),
+            "broken_count": len(broken),
+            "broken_links": broken,
+            "links": results,
+        }
+        if args.out_prefix:
+            out["evidence_json"] = _save_evidence_json(workspace, f"evidence/network/{args.out_prefix}.json", out)
+        return out
+
+
+def _collect_ci_findings(
+    pages: list[dict[str, Any]],
+    mobile_pages: list[dict[str, Any]],
+    broken_links: list[dict[str, Any]],
+    keyboard_res: dict[str, Any],
+) -> list[dict[str, str]]:
+    findings: list[dict[str, str]] = []
+    seen_keys: set[str] = set()
+
+    def _add(key: str, title: str, severity: str, category: str, defect_type: str, route: str, actual: str, expected: str) -> None:
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        findings.append(
+            {
+                "title": title,
+                "severity": severity,
+                "category": category,
+                "defect_type": defect_type,
+                "path": route,
+                "actual": actual,
+                "expected": expected,
+            }
+        )
+
+    for label, plist in (("desktop", pages), ("mobile", mobile_pages)):
+        for pg in plist:
+            route = urlparse(as_text(pg.get("url"))).path or "/"
+            tel = pg.get("telemetry") or {}
+            aud = pg.get("audit") or {}
+            if tel.get("pageErrors"):
+                _add(
+                    f"pageerr|{route}",
+                    f"Uncaught page error on {route}",
+                    "High",
+                    "Resilience & Concurrency",
+                    "Functional",
+                    route,
+                    f"pageErrors={tel['pageErrors'][:2]}",
+                    "Zero uncaught runtime page errors",
+                )
+            if tel.get("consoleErrors"):
+                _add(
+                    f"console|{route}",
+                    f"Console errors emitted on {route}",
+                    "Medium",
+                    "Resilience & Concurrency",
+                    "Functional",
+                    route,
+                    f"consoleErrors={tel['consoleErrors'][:2]}",
+                    "Zero console.error messages during route load",
+                )
+            if tel.get("graphqlErrors"):
+                _add(
+                    f"gql|{route}",
+                    f"HTTP 200 GraphQL error response on {route}",
+                    "High",
+                    "Resilience & Concurrency",
+                    "Integration",
+                    route,
+                    f"graphqlErrors={tel['graphqlErrors'][:2]}",
+                    "Surface GraphQL failures cleanly without silent errors",
+                )
+            http5xx = [n for n in tel.get("networkFailures") or [] if int(n.get("status") or 0) >= 500]
+            if http5xx:
+                _add(
+                    f"5xx|{route}",
+                    f"Server 5xx response on {route}",
+                    "High",
+                    "Resilience & Concurrency",
+                    "Integration",
+                    route,
+                    f"networkFailures={http5xx[:2]}",
+                    "Zero 5xx HTTP responses during navigation",
+                )
+            if aud.get("overflowX"):
+                _add(
+                    f"overflow|{label}|{route}",
+                    f"Horizontal viewport overflow on {route} ({label})",
+                    "Medium",
+                    "UI & Content",
+                    "UI/UX",
+                    route,
+                    f"scrollWidth exceeds innerWidth on {label} ({aud.get('overflowX')})",
+                    "Zero horizontal page overflow across desktop and mobile viewports",
+                )
+            if aud.get("brokenImages"):
+                _add(
+                    f"img|{route}",
+                    f"Broken image(s) on {route}",
+                    "Medium",
+                    "UI & Content",
+                    "UI/UX",
+                    route,
+                    f"brokenImages={aud['brokenImages'][:3]}",
+                    "All visible images load with naturalWidth > 0",
+                )
+            if aud.get("clientSecretExposure"):
+                _add(
+                    f"secret|{route}",
+                    f"Potential secret token in client storage on {route}",
+                    "High",
+                    "Security & Privacy",
+                    "Permission/Security",
+                    route,
+                    f"clientSecretExposure={aud['clientSecretExposure'][:2]}",
+                    "Do not store secrets or JWT/API credentials in readable client storage",
+                )
+            if aud.get("unassociatedErrors"):
+                _add(
+                    f"ariaerr|{route}",
+                    f"Invalid fields missing accessible error description on {route}",
+                    "Low",
+                    "Accessibility & Locale",
+                    "Accessibility",
+                    route,
+                    f"unassociatedErrors={aud['unassociatedErrors'][:2]}",
+                    "aria-invalid inputs reference an error element via aria-describedby",
+                )
+
+    for brk in broken_links:
+        _add(
+            f"link|{brk.get('url')}",
+            f"Broken internal link ({brk.get('status') or 'error'}): {brk.get('url')}",
+            "Medium",
+            "UI & Content",
+            "Functional",
+            urlparse(as_text(brk.get("url"))).path or "/",
+            f"GET {brk.get('url')} returned {brk.get('status') or brk.get('error')}",
+            "All same-origin navigation links resolve cleanly (< 400)",
+        )
+
+    if keyboard_res.get("suspected_focus_trap"):
+        route = urlparse(as_text(keyboard_res.get("url"))).path or "/"
+        _add(
+            f"focustrap|{route}",
+            f"Suspected keyboard focus trap on {route}",
+            "High",
+            "Accessibility & Locale",
+            "Accessibility",
+            route,
+            "Repeated Tab navigation stalled on a single element",
+            "Keyboard focus advances cleanly through interactive elements",
+        )
+    return findings
+
+
+def cmd_ci_audit(workspace: Path, meta: dict, args: argparse.Namespace, p) -> dict:
+    import qa_record
+    import qa_export
+    from qa_common import load_workspace, now_iso, slugify as _slugify
+
+    with _probe_session(
+        workspace, meta, args, p, target_urls=[args.url], viewport={"width": 1440, "height": 900}
+    ) as (origins, ctx, page):
+        desktop_pages = _crawl_routes(page, args.url, origins, max_pages=args.max_pages, wait_ms=args.wait_ms)
+
+        # Capture keyboard audit on entry URL
+        page.goto(args.url, wait_until="domcontentloaded")
+        page.wait_for_timeout(args.wait_ms)
+        stops = []
+        seen_keys = []
+        for idx in range(1, 16):
+            page.keyboard.press("Tab")
+            info = page.evaluate(_A11Y_FOCUS_JS)
+            stops.append(info)
+            if info.get("active"):
+                seen_keys.append(f"{info.get('tag')}|{info.get('id')}|{info.get('label')}")
+        keyboard_res = {
+            "url": redact_text(page.url),
+            "suspected_focus_trap": len(seen_keys) >= 6 and len(set(seen_keys[-6:])) <= 1,
+        }
+
+        # Link audit on entry URL
+        page.goto(args.url, wait_until="domcontentloaded")
+        page.wait_for_timeout(args.wait_ms)
+        info = page.evaluate(_DISCOVER_JS)
+        allowed = {f"{urlparse(o).scheme}://{urlparse(o).netloc}".lower() for o in origins if o} or {
+            f"{urlparse(page.url).scheme}://{urlparse(page.url).netloc}".lower()
+        }
+        broken_links: list[dict[str, Any]] = []
+        seen_links: set[str] = set()
+        for item in info.get("links") or []:
+            nxt = _normalize_crawl_url(page.url, as_text(item.get("href")), allowed)
+            if nxt and nxt not in seen_links and len(seen_links) < args.max_links:
+                seen_links.add(nxt)
+                try:
+                    resp = ctx.request.get(nxt, timeout=10000)
+                    if resp.status >= 400:
+                        broken_links.append({"url": redact_text(nxt), "status": resp.status})
+                except Exception as exc:
+                    broken_links.append({"url": redact_text(nxt), "status": None, "error": redact_text(str(exc))})
+
+        mobile_pages: list[dict[str, Any]] = []
+        if not args.no_mobile:
+            page.set_viewport_size({"width": 390, "height": 844})
+            for pg in desktop_pages:
+                resp = page.goto(pg["url"], wait_until="domcontentloaded")
+                page.wait_for_timeout(args.wait_ms)
+                mobile_pages.append({"url": redact_text(page.url), "status": resp.status if resp else None, **_drain_and_audit(page)})
+
+    findings = _collect_ci_findings(desktop_pages, mobile_pages, broken_links, keyboard_res)
+
+    controls_payload = []
+    test_cases_payload = []
+    for pg in desktop_pages[:10]:
+        rpath = urlparse(pg["url"]).path or "/"
+        controls_payload.append(
+            {
+                "module": rpath.strip("/").split("/")[0] or "home",
+                "path": rpath,
+                "label": f"route:{rpath}",
+                "control": "link",
+                "tested_by": [],
+            }
+        )
+
+    summary_rel = "evidence/network/ci_audit_summary.json"
+    _save_evidence_json(
+        workspace,
+        summary_rel,
+        {
+            "routes_crawled": len(desktop_pages),
+            "links_checked": len(seen_links),
+            "broken_links": broken_links,
+            "keyboard": keyboard_res,
+            "findings": findings,
+        },
+    )
+
+    for idx, f in enumerate(findings, 1):
+        test_cases_payload.append(
+            {
+                "id": f"CI-{idx:04d}",
+                "module": (f["path"] or "/").strip("/").split("/")[0] or "home",
+                "path": f["path"] or "/",
+                "title": f["title"],
+                "category": f["category"],
+                "technique": "Automated CI Audit",
+                "priority": "P1" if f["severity"] in ("High", "Critical") else "P2",
+                "role": "default",
+                "reason": f"Automated CI check verifying {f['path'] or '/'} runtime, layout, link, and accessibility health.",
+                "steps": [f"Navigate to {f['path'] or '/'} and run automated CI telemetry & DOM probes."],
+                "status": "Fail",
+                "severity": f["severity"],
+                "defect_type": f["defect_type"],
+                "oracle": {
+                    "type": "Deterministic Probe",
+                    "source": "pw_probe ci-audit",
+                    "confidence": "High",
+                },
+                "expected": f["expected"],
+                "actual": f["actual"],
+                "triage": {
+                    "disposition": "Defect",
+                    "reason": f"Confirmed by automated CI probe on {f['path'] or '/'}: {f['title']}.",
+                },
+                "evidence": [summary_rel],
+                "suggestion": f"Investigate and resolve: {f['title']} ({f['expected']}).",
+                "executed_at": now_iso(),
+            }
+        )
+
+    if not test_cases_payload:
+        entry_path = urlparse(args.url).path or "/"
+        test_cases_payload.append(
+            {
+                "id": "CI-0001",
+                "module": entry_path.strip("/").split("/")[0] or "home",
+                "path": entry_path,
+                "title": "Automated CI health sweep passes across discovered routes",
+                "category": "UI & Content",
+                "technique": "Automated CI Audit",
+                "priority": "P1",
+                "role": "default",
+                "reason": "Baseline automated CI health sweep across discovered routes.",
+                "steps": [f"Crawl up to {args.max_pages} routes starting at {entry_path}."],
+                "status": "Pass",
+                "severity": "None",
+                "oracle": {
+                    "type": "Deterministic Probe",
+                    "source": "pw_probe ci-audit",
+                    "confidence": "High",
+                },
+                "expected": "Zero console/page/5xx/overflow/broken-link/focus-trap findings",
+                "actual": f"Crawled {len(desktop_pages)} routes cleanly",
+                "evidence": [summary_rel],
+                "executed_at": now_iso(),
+            }
+        )
+
+    bundle = {
+        "controls": controls_payload,
+        "test_cases": test_cases_payload,
+        "auto_seed_defects": True,
+    }
+    bundle_path = workspace / "evidence/network/ci_audit_bundle.json"
+    write_json_atomic(bundle_path, bundle)
+    qa_record.cmd_ingest(workspace, argparse.Namespace(stdin=False, file=str(bundle_path)))
+
+    loaded = load_workspace(workspace)
+    if args.sarif:
+        qa_export.export_sarif(loaded, Path(args.sarif).expanduser().resolve())
+    if args.playwright_tests:
+        qa_export.export_playwright_tests(loaded, workspace / "exported-tests", fmt=args.playwright_tests)
+
+    report_written = None
+    try:
+        import subprocess
+        report_out = workspace / f"CI_Report_{_slugify(as_text(meta.get('app')), 'app')}.xlsx"
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("build_report.py")), str(workspace), "--allow-incomplete", "--force", "--output", str(report_out)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if report_out.exists():
+            report_written = str(report_out)
+    except Exception:
+        pass
+
+    fail_mode = args.fail_on
+    sevs = [f["severity"] for f in findings]
+    should_fail = (
+        (fail_mode == "any" and bool(findings))
+        or (fail_mode == "high" and any(s in ("High", "Critical") for s in sevs))
+        or (fail_mode == "critical" and "Critical" in sevs)
+    )
+    return {
+        "ok": not should_fail,
+        "command": "ci-audit",
+        "routes_crawled": len(desktop_pages),
+        "links_checked": len(seen_links),
+        "broken_links": len(broken_links),
+        "defects_found": len(findings),
+        "findings": findings,
+        **({"report": report_written} if report_written else {}),
+        **({"sarif": str(Path(args.sarif).expanduser().resolve())} if args.sarif else {}),
+    }
 
 
 def _add_login_flags(p: argparse.ArgumentParser) -> None:
@@ -805,6 +1530,44 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--settle-ms", type=int, default=350)
     p_dl.add_argument("--out-prefix", default="")
 
+    p_dc = sub.add_parser("discover", help="Read-only BFS route & Shadow DOM control discovery within authorized origins")
+    _add_login_flags(p_dc)
+    p_dc.add_argument("--url", required=True)
+    p_dc.add_argument("--max-pages", type=int, default=12)
+    p_dc.add_argument("--viewport", default="1440x900")
+    p_dc.add_argument("--wait-ms", type=int, default=250)
+    p_dc.add_argument("--emit-atlas", default="", help="Optional path to write discovered Field Atlas seed JSON")
+    p_dc.add_argument("--out-prefix", default="")
+
+    p_cc = sub.add_parser("conflict-check", help="Test two parallel edits in separate tabs for stale-write conflicts")
+    _add_login_flags(p_cc)
+    p_cc.add_argument("--url", required=True)
+    p_cc.add_argument("--fill-a", action="append", required=True, help="selector=value on tab A")
+    p_cc.add_argument("--fill-b", action="append", required=True, help="selector=value on tab B")
+    p_cc.add_argument("--submit-selector", required=True)
+    p_cc.add_argument("--watch-selector", default="")
+    p_cc.add_argument("--viewport", default="1280x800")
+    p_cc.add_argument("--settle-ms", type=int, default=350)
+    p_cc.add_argument("--out-prefix", default="")
+
+    p_la = sub.add_parser("link-audit", help="Check same-origin links on a page for 4xx/5xx responses")
+    _add_login_flags(p_la)
+    p_la.add_argument("--url", required=True)
+    p_la.add_argument("--max-links", type=int, default=40)
+    p_la.add_argument("--wait-ms", type=int, default=250)
+    p_la.add_argument("--out-prefix", default="")
+
+    p_ci = sub.add_parser("ci-audit", help="Automated zero-LLM read-only audit with SARIF and report generation")
+    _add_login_flags(p_ci)
+    p_ci.add_argument("--url", required=True)
+    p_ci.add_argument("--max-pages", type=int, default=10)
+    p_ci.add_argument("--max-links", type=int, default=30)
+    p_ci.add_argument("--wait-ms", type=int, default=250)
+    p_ci.add_argument("--no-mobile", action="store_true", help="Skip 390x844 mobile viewport pass")
+    p_ci.add_argument("--sarif", default="", help="Optional SARIF 2.1.0 output path")
+    p_ci.add_argument("--playwright-tests", choices=["ts", "py", "both"], default="", help="Optional exported regression tests")
+    p_ci.add_argument("--fail-on", choices=["none", "any", "high", "critical"], default="any")
+
     return parser
 
 
@@ -842,6 +1605,10 @@ def main() -> int:
         "exec": cmd_exec,
         "a11y-keyboard": cmd_a11y_keyboard,
         "deeplink-check": cmd_deeplink_check,
+        "discover": cmd_discover,
+        "conflict-check": cmd_conflict_check,
+        "link-audit": cmd_link_audit,
+        "ci-audit": cmd_ci_audit,
     }
     with sync_playwright() as p:
         result = dispatch[args.command](workspace, meta, args, p)
