@@ -1,6 +1,6 @@
 # Demo assets
 
-A synthetic `blackbox-ui-qa` v2.0 run showing how `qa_record.py`, `validate_workspace.py`, and `build_report.py` work end-to-end with fake data (no login, network access, or PII).
+A synthetic `blackbox-ui-qa` run showing how `qa_record.py`, `validate_workspace.py`, and `build_report.py` work end-to-end with fake data (no login, network access, or PII).
 
 ## Generate it
 
@@ -8,13 +8,13 @@ A synthetic `blackbox-ui-qa` v2.0 run showing how `qa_record.py`, `validate_work
 python examples/make_demo.py
 ```
 
-Writes `examples/demo-workspace/` (gitignored), `examples/demo_report.xlsx`, `examples/REPORT.html`, and `examples/DEFECTS.md`. Re-running safely refreshes only the demo folder and outputs.
+Writes `examples/demo-workspace/` (gitignored), `examples/demo_report.xlsx`, `examples/REPORT.html`, and `examples/DEFECTS.md`. Re-running safely refreshes only the demo folder and outputs (without overwriting non-demo directories).
 
 ## Deliverables
 
 - **[`demo_report.xlsx`](demo_report.xlsx)** — 8-tab Excel QA workbook summarized below.
-- **[`REPORT.html`](REPORT.html)** — Zero-dependency interactive HTML report with live filters and inline screenshot previews.
-- **[`DEFECTS.md`](DEFECTS.md)** — Severity-sorted, copy-pasteable defect tickets seeded from failed test cases.
+- **[`REPORT.html`](REPORT.html)** — Self-contained interactive HTML report with live filters and base64-inlined PNG screenshot previews.
+- **[`DEFECTS.md`](DEFECTS.md)** — Severity-sorted, copy-pasteable defect tickets seeded from failed test cases with linked oracles.
 
 ## What is inside `demo_report.xlsx`
 
