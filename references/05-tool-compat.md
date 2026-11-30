@@ -40,9 +40,9 @@ When `capabilities.js_eval` is `true`, inject [`scripts/browser_probes.js`](../s
 - **`window.__QA_TELEMETRY__`:** Inspect full current ring buffer without draining.
 
 ### Optional Playwright Probe Runner (`scripts/pw_probe.py`)
-When `playwright` is available, [`scripts/pw_probe.py`](../scripts/pw_probe.py) provides deterministic sub-second execution with automatic `addInitScript(browser_probes.js)` injection, `authorized_origins` & `staging_confirmed` safety checks, `--storage-state` support (enforcing paths strictly outside `<workspace>` per Rule 5), and secret redaction:
+When `playwright` is available, [`scripts/pw_probe.py`](../scripts/pw_probe.py) provides deterministic sub-second execution with automatic `addInitScript(browser_probes.js)` injection, `authorized_origins` & `staging_confirmed` safety checks, `--storage-state` support (enforcing paths strictly outside `<workspace>` per Rule 5, e.g., `%TEMP%\qa_admin.json` on Windows or `/tmp/qa_admin.json` on Unix), and secret redaction:
 - `save-auth`: Logs in once and writes Playwright `storage_state` to an OS temp path outside `<workspace>` (`--out /tmp/qa_admin.json`).
-- `exec`: Executes a declarative multi-step JSON sequence (`goto`, `fill`, `click`, `select`, `check`, `press`, `wait`, `wait_stable`, `wait_for`, `reload`, `screenshot`, `assert_text`, `assert_visible`, `assert_url`, `assert_clean`, `audit`) via `--stdin`/`--file`.
+- `exec`: Executes a declarative multi-step JSON sequence (`goto`, `fill`, `click`, `select`, `check`, `press`, `wait`, `wait_stable` [SSE/WebSocket-safe settle alternative to `networkidle`], `wait_for`, `reload`, `screenshot`, `assert_text`, `assert_visible`, `assert_url`, `assert_clean`, `audit`) via `--stdin`/`--file`.
 - `deeplink-check`: Activates a tab/filter or opens a query/hash URL, hard-reloads, and verifies whether URL params and view content survive reload.
 - `a11y-keyboard`: Runs automated `Tab` traversal (`--tabs 25`) checking visible focus indicators, sticky-header focus obscuration (WCAG 2.2 SC 2.4.11), focus traps, and `Escape` dialog dismissal (`--dialog-trigger`).
 - `sweep`: Multi-viewport (`1440x900`, `390x844`) query/fragment-safe screenshot + `__QA_DRAIN__()` + `__QA_AUDIT__()` evidence capture.
