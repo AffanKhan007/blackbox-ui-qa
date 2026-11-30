@@ -153,7 +153,7 @@ Required: `id`, `type`, `description`. Optional: `impact`, `owner`, `status` (`O
 - **Warnings:** unconfirmed staging, incomplete `run_contract`, `time_anchor.can_freeze_time` mismatch with `capabilities`, missing `Deep`/`Exhaustive` `calc/` reference or missing cross-module relationships when multiple modules are in scope, untouched `01-app-map.md` template in `Deep`/`Exhaustive` runs, `defect.module` containing `>`, untested configured `roles`, open `Assumption`/`Conflict`, `Needs Clarification`/`Observation` without explanation.
 
 **Building deliverables:**
-- Standard report (8 sheets: `Summary`, `Test Cases`, `Defects`, `Coverage` [5 tables: By module, Module traceability, By category, Relationships, Role coverage], `Field Atlas`, `Relationships`, `Test Data & Config`, `Open Questions`), developer-ready `DEFECTS.md` (`--no-defects-md` to skip), and interactive `REPORT.html` (`--no-html-report` to skip):
+- Standard report (8 sheets: `Summary`, `Test Cases`, `Defects`, `Coverage` [7 tables: By module, Module traceability, Journey/multi-surface persistence, By test category, By technique/risk strategy, Relationships, Role coverage], `Field Atlas`, `Relationships`, `Test Data & Config`, `Open Questions`), developer-ready `DEFECTS.md` (`--no-defects-md` to skip), and self-contained interactive `REPORT.html` with base64-inlined screenshots `<= 1 MB` (`--no-html-report` to skip):
   `python "<skill-dir>/scripts/build_report.py" <workspace>`
 - Draft with errors marked: pass `--allow-incomplete`. Strict CI check: `--strict`.
 - Guided execution workbook (human tester runbook): pass `--guided-sheet`, and ingest completed runs via `qa_record.py import-guided --file <xlsx>`.
@@ -161,4 +161,4 @@ Required: `id`, `type`, `description`. Optional: `impact`, `owner`, `status` (`O
 
 ## 6. Chat Handoff Format
 
-Keep the chat reply under ~20 lines: state scope/depth/mode, case & triage breakdown, reconciliation check, top defects, unverified risks/limitations, cleanup status (config restored & `QA_` fixtures cleaned), and link to the generated `.xlsx`.
+Keep the chat reply under ~20 lines: state scope/depth/mode, case & triage breakdown, reconciliation check, top defects, unverified risks/limitations, cleanup status (config restored & `QA_` fixtures cleaned), and links to the generated `.xlsx`, `REPORT.html`, and `DEFECTS.md`.
