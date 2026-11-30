@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate a synthetic blackbox-ui-qa v2.0 demo workspace and Excel workbook.
+"""Generate a synthetic blackbox-ui-qa demo workspace, Excel workbook, DEFECTS.md, and REPORT.html.
 
 Uses qa_record.py and build_report.py so the demo validates end-to-end against
-the live v2.0 schema with zero login, network access, or personal data.
+the live schema_version 2.0 with zero login, network access, or personal data.
 """
 
 from __future__ import annotations

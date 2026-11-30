@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two blackbox-ui-qa v2.0 workspaces to surface regressions and coverage deltas."""
+"""Compare two blackbox-ui-qa workspaces to surface regressions and coverage deltas."""
 
 from __future__ import annotations
 

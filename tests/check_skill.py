@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integrity checks for the blackbox-ui-qa v2.0 skill package."""
+"""Integrity checks for the blackbox-ui-qa skill package."""
 
 from __future__ import annotations
 

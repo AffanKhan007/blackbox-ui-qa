@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test suite for blackbox-ui-qa v2.0 scripts and demo generator."""
+"""End-to-end smoke test suite for blackbox-ui-qa scripts and demo generator."""
 
 from __future__ import annotations
 
