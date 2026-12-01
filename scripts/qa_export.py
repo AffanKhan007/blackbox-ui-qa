@@ -82,6 +82,7 @@ def _py_locator(target: str) -> str:
 
 
 def _find_exec_steps(workspace: Path, case: dict) -> list[dict]:
+    """Return recorded pw_probe exec steps from workspace-relative JSON evidence, if present."""
     for item in as_list(case.get("evidence")):
         raw_p = as_text(item.get("path") or item.get("file") if isinstance(item, dict) else item)
         if not raw_p.endswith(".json"):
@@ -100,6 +101,7 @@ def _find_exec_steps(workspace: Path, case: dict) -> list[dict]:
 
 
 def _render_ts_steps(steps: list[dict], indent: str = "    ") -> list[str]:
+    """Compile recorded pw_probe exec steps into Playwright TypeScript statements."""
     lines: list[str] = []
     for st in steps:
         act = as_text(st.get("action")).lower()
@@ -129,6 +131,7 @@ def _render_ts_steps(steps: list[dict], indent: str = "    ") -> list[str]:
 
 
 def _render_py_steps(steps: list[dict], indent: str = "    ") -> list[str]:
+    """Compile recorded pw_probe exec steps into synchronous Playwright Python statements."""
     lines: list[str] = []
     for st in steps:
         act = as_text(st.get("action")).lower()
