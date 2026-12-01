@@ -10,6 +10,12 @@ python examples/make_demo.py
 
 Writes `examples/demo-workspace/` (gitignored), `examples/demo_report.xlsx`, `examples/REPORT.html`, and `examples/DEFECTS.md`. Re-running safely refreshes only the demo folder and outputs (without overwriting non-demo directories).
 
+You can also export Playwright regression specs and SARIF 2.1.0 diagnostics from the demo workspace:
+
+```bash
+python scripts/qa_export.py examples/demo-workspace --playwright-tests both --sarif examples/demo-workspace/demo.sarif
+```
+
 ## Deliverables
 
 - **[`demo_report.xlsx`](demo_report.xlsx)** — 8-tab Excel QA workbook summarized below.
