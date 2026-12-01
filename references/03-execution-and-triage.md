@@ -82,6 +82,7 @@ After risk-ordered execution, run focused 30–60 minute charters (`Explore <are
 - Cluster hunting around modules that already produced `Fail`s
 - Untested `03-relationships.json` edges, roles, illegal transitions, and date/cycle boundaries
 - Async races, SPA back/forward loops, and visual/mobile checks
+- Parallel-tab stale edits (`pw_probe.py conflict-check`) and simulated HTTP/offline failure recovery (`route_mock`, `offline` in `exec`) on confirmed staging environments
 
 Debrief each charter in `04-scenarios.md` (covered / found / remains). Run 1 loop for `Deep`; repeat until dry for `Exhaustive`.
 
