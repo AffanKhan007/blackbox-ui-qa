@@ -47,7 +47,7 @@ Do **not** burn turns cataloging static decorative icons, read-only labels, or i
 - State-changing action buttons, role-gated controls, filters/sorts/exports
 - Computed outputs, totals, badges, and behavior-changing settings
 
-For large tables or repeated cards (>20 similar screens), sample representative archetypes and note the sampling rule in `00-scope.md`.
+For large tables or repeated cards (>20 similar screens), sample representative archetypes and note the sampling rule in `00-scope.md`. When Playwright is available, `pw_probe.py discover --emit-atlas` can bootstrap route and semantic-control candidates for `02-field-atlas.json`, after which you still verify business rules and oracle expectations.
 
 ## 5. Discovering Rules, States & Cross-Module Edges
 
